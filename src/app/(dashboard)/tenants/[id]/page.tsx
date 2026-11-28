@@ -113,6 +113,7 @@ export default function TenantDetailPage() {
   const [deviceLimitEditOpen, setDeviceLimitEditOpen] = useState(false);
   const [invoiceEditsBusy, setInvoiceEditsBusy] = useState(false);
   const [invoiceStockBusy, setInvoiceStockBusy] = useState(false);
+  const [postersBusy, setPostersBusy] = useState(false);
   const [renamingDevice, setRenamingDevice] = useState<Device | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -202,6 +203,21 @@ export default function TenantDetailPage() {
       setActionError(err instanceof ApiError ? err.message : "Failed to update invoice stock source");
     } finally {
       setInvoiceStockBusy(false);
+    }
+  }
+
+  const postersEnabled = tenant.postersEnabled;
+
+  async function togglePosters(): Promise<void> {
+    setActionError(null);
+    setPostersBusy(true);
+    try {
+      await api.updateTenant(tenantId, { postersEnabled: !postersEnabled });
+      await loadAll();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Failed to update social posters");
+    } finally {
+      setPostersBusy(false);
     }
   }
 
@@ -499,6 +515,29 @@ export default function TenantDetailPage() {
               className="inline-flex items-center gap-1.5 border border-navy/20 px-3 py-2 text-xs font-bold tracking-wide text-navy transition hover:bg-cream-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
               {invoiceStockBusy ? "SAVING…" : tenant.invoiceStockFromMainStore ? "DISABLE MAIN STORE INVOICING" : "ENABLE MAIN STORE INVOICING"}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {isSuperAdmin && (
+        <section className="border border-navy/15 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg">Social posters</h2>
+              <p className="mt-1 text-sm text-navy/60">
+                {tenant.postersEnabled
+                  ? "On — the phone app's Products tab can make social media posters (website look and price) of products published on the online store."
+                  : "Off — no Poster buttons in the phone app and the website won't draw posters. Needs the online store to be useful."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void togglePosters()}
+              disabled={postersBusy}
+              className="inline-flex items-center gap-1.5 border border-navy/20 px-3 py-2 text-xs font-bold tracking-wide text-navy transition hover:bg-cream-dark disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {postersBusy ? "SAVING…" : tenant.postersEnabled ? "DISABLE POSTERS" : "ENABLE POSTERS"}
             </button>
           </div>
         </section>
