@@ -418,6 +418,12 @@ export type DropshipConnection = {
   targetLocationName: string | null;
   status: "active" | "paused";
   autoImport: boolean;
+  /** Prices follow the supplier's: buying = theirs; selling/minimum = theirs + markup, rounded up. */
+  followPrices: boolean;
+  /** Basis points: 2000 = +20%. */
+  sellingMarkupBp: number;
+  /** 100 = whole shillings, 1000 = nearest 10. */
+  priceRoundingCents: number;
   lastMirroredAt: string | null;
   lastCatalogSyncAt: string | null;
   lastError: string | null;
@@ -451,11 +457,20 @@ export type DropshipConnectionUpdateInput = Partial<{
   targetLocationId: string;
   status: "active" | "paused";
   autoImport: boolean;
+  followPrices: boolean;
+  sellingMarkupBp: number;
+  priceRoundingCents: number;
 }>;
+
+export type DropshipPricePreview = {
+  changes: number;
+  rows: Array<{ name: string; supplierSellingCents: number; buyingCents: [number, number]; sellingCents: [number, number] }>;
+};
 
 export type DropshipResyncResult = {
   catalog: { linked: number; imported: number; skipped: Array<{ name: string; reason: string }> };
   adjusted: number;
+  repriced: number;
 };
 
 /** The embedded outlet on an Account is just the bits worth showing — same shape as Outlet. */

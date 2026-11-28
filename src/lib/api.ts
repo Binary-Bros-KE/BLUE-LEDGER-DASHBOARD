@@ -13,6 +13,7 @@ import type {
   DropshipConnectionUpdateInput,
   DropshipLink,
   DropshipOverview,
+  DropshipPricePreview,
   DropshipResyncResult,
   License,
   LicenseUpdateInput,
@@ -207,6 +208,10 @@ export const api = {
     request<DropshipLink[]>(`/tenants/${tenantId}/dropship/connections/${connectionId}/links`),
   deleteDropshipLink: (tenantId: string, connectionId: string, linkId: string) =>
     request<void>(`/tenants/${tenantId}/dropship/connections/${connectionId}/links/${linkId}`, { method: "DELETE" }),
+  previewDropshipPrices: (tenantId: string, connectionId: string, rule: { sellingMarkupBp: number; priceRoundingCents: number }) =>
+    request<DropshipPricePreview>(
+      `/tenants/${tenantId}/dropship/connections/${connectionId}/price-preview?sellingMarkupBp=${rule.sellingMarkupBp}&priceRoundingCents=${rule.priceRoundingCents}`,
+    ),
   resyncDropshipConnection: (tenantId: string, connectionId: string, importMissing: boolean) =>
     request<DropshipResyncResult>(`/tenants/${tenantId}/dropship/connections/${connectionId}/resync`, {
       method: "POST",
