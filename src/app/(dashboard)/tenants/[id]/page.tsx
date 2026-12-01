@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Copy, Loader2, Monitor, Pencil, Plus, ShieldCheck, Sh
 import { Badge } from "@/components/Badge";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DeviceLimitEditModal } from "@/components/tenants/DeviceLimitEditModal";
+import { CustomProfilesSection } from "@/components/tenants/CustomProfilesSection";
 import { DeviceRenameModal } from "@/components/tenants/DeviceRenameModal";
 import { DropshipSection } from "@/components/tenants/DropshipSection";
 import { LicenseEditModal } from "@/components/tenants/LicenseEditModal";
@@ -541,6 +542,10 @@ export default function TenantDetailPage() {
             </button>
           </div>
         </section>
+      )}
+
+      {isSuperAdmin && (
+        <CustomProfilesSection tenantId={tenant.id} enabledCodes={tenant.customProfiles ?? []} onChanged={loadAll} />
       )}
 
       {/* Dropshipping — reflect another store's live stock. Self-contained (fetches its own overview). */}

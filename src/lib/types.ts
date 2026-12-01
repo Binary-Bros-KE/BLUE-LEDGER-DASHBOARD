@@ -334,6 +334,8 @@ export type Tenant = {
   dropshippingEnabled: boolean;
   /** Admin-only switch: social posters (website /poster + the phone app's Poster buttons). */
   postersEnabled: boolean;
+  /** Admin-only: client-specific profiles (lib/custom-profiles.ts). */
+  customProfiles: string[];
 
   // Extended business-profile fields — normally kept current by the desktop app's own Business
   // Profile screen (pushed up via POST /activation/profile), editable here too as the other way in.
@@ -408,6 +410,7 @@ export type TenantUpdateInput = Partial<{
   invoiceStockFromMainStore: boolean;
   dropshippingEnabled: boolean;
   postersEnabled: boolean;
+  customProfiles: string[];
 }>;
 
 // --- Dropshipping (see SERVER services/dropship-service.ts) ----------------------------------------
