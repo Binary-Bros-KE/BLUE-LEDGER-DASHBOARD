@@ -1,0 +1,9 @@
+# Static host headers. The service worker and manifest must never be cached, or browsers keep
+# running an old dashboard after a deploy.
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+# Build files have content hashes in their names, so they can be cached for good.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable

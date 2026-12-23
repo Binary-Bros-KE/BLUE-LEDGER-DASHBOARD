@@ -2,6 +2,9 @@ import type { MetadataRoute } from "next";
 
 // Next.js's own file-convention metadata route — auto-served at /manifest.webmanifest and
 // auto-linked into every page's <head>, no manual <link rel="manifest"> needed in layout.tsx.
+// Written out at build time (the dashboard is a static export).
+export const dynamic = "force-static";
+
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",

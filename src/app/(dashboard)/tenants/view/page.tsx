@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Copy, Loader2, Monitor, Pencil, Plus, ShieldCheck, ShieldOff, Store } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -90,8 +90,9 @@ function InfoTile({
   );
 }
 
-export default function TenantDetailPage() {
-  const params = useParams<{ id: string }>();
+function TenantDetail() {
+  // /tenants/view?id=… (a query, not a path segment, so the app can be served as static files).
+  const params = { id: useSearchParams().get("id") ?? "" };
   const router = useRouter();
   const { account } = useAuth();
   const isSuperAdmin = account?.role === "SUPER_ADMIN";
@@ -798,5 +799,14 @@ export default function TenantDetailPage() {
         />
       )}
     </div>
+  );
+}
+
+// useSearchParams needs a Suspense boundary in a static build.
+export default function TenantDetailPage() {
+  return (
+    <Suspense fallback={null}>
+      <TenantDetail />
+    </Suspense>
   );
 }

@@ -165,7 +165,7 @@ export default function TenantsPage() {
     return (
       <div className="flex items-center justify-end gap-2">
         <Link
-          href={`/tenants/${tenant.id}`}
+          href={`/tenants/view?id=${tenant.id}`}
           aria-label={`View ${tenant.name}`}
           className="grid size-8 place-items-center border border-navy/15 text-navy/60 transition hover:bg-cream-dark hover:text-navy"
         >
@@ -349,7 +349,7 @@ export default function TenantsPage() {
               {(filteredTenants ?? []).map((tenant) => (
                 <li key={tenant.id} className="space-y-3 p-4 odd:bg-white even:bg-cream-dark/30">
                   <div className="flex items-start justify-between gap-3">
-                    <Link href={`/tenants/${tenant.id}`} className="min-w-0">
+                    <Link href={`/tenants/view?id=${tenant.id}`} className="min-w-0">
                       <p className="truncate font-bold">{tenant.name}</p>
                       <p className="truncate text-xs text-navy/50">
                         {tenant.slug}

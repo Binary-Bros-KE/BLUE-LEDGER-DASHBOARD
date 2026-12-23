@@ -155,7 +155,7 @@ export default function BillingPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end">
                         <Link
-                          href={`/tenants/${tenant.id}`}
+                          href={`/tenants/view?id=${tenant.id}`}
                           aria-label={`View ${tenant.name}`}
                           className="grid size-8 place-items-center border border-navy/15 text-navy/60 transition hover:bg-cream-dark hover:text-navy"
                         >
