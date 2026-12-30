@@ -23,9 +23,6 @@ import type {
   OutletMpesaSettingsSaveInput,
   OutletUpdateInput,
   PaymentScheduleResult,
-  Plan,
-  PlanCreateInput,
-  PlanUpdateInput,
   ShopOverview,
   ShopProvisionInput,
   ShopUpdateInput,
@@ -225,12 +222,6 @@ export const api = {
       body: JSON.stringify({ deviceName }),
     }),
 
-  listPlans: () => request<Plan[]>("/plans"),
-  getPlan: (id: string) => request<Plan>(`/plans/${id}`),
-  createPlan: (input: PlanCreateInput) => request<Plan>("/plans", { method: "POST", body: JSON.stringify(input) }),
-  updatePlan: (id: string, input: PlanUpdateInput) =>
-    request<Plan>(`/plans/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
-  deletePlan: (id: string) => request<void>(`/plans/${id}`, { method: "DELETE" }),
 
   listOutlets: () => request<Outlet[]>("/outlets"),
   createOutlet: (input: OutletCreateInput) =>

@@ -11,7 +11,8 @@ import { formatDate } from "@/lib/dates";
 import { useAuth } from "@/lib/auth-context";
 import { formatCents } from "@/lib/money";
 import { ONE_TIME_FEE_TONE, oneTimeFeeStatus } from "@/lib/one-time-fee";
-import type { BillingCycle, LicenseStatus, Outlet, Plan, Subscription, Tenant } from "@/lib/types";
+import { billingLabel } from "@/lib/billing-terms";
+import type { BillingCycle, LicenseStatus, Outlet, Subscription, Tenant } from "@/lib/types";
 
 const LICENSE_TONE: Record<LicenseStatus, "blue" | "green" | "red" | "muted"> = {
   TRIAL: "blue",
@@ -37,7 +38,7 @@ const PAYMENT_OPTIONS: { value: PaymentFilter; label: string }[] = [
   { value: "current", label: "Up to date" },
 ];
 
-/** What the tenant is actually billed each period, as the server charges it: a YEARLY plan pays its
+/** What the tenant is actually billed each period, as the server charges it: a YEARLY business pays its
  * maintenance fee every year (its priceCents was the one-time purchase, shown small underneath with
  * whether it has been paid). */
 function PlanPrice({ tenant, subscription }: { tenant: Tenant; subscription: Subscription }) {
@@ -94,7 +95,6 @@ export default function TenantsPage() {
 
   const [tenants, setTenants] = useState<Tenant[] | null>(null);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
-  const [plans, setPlans] = useState<Plan[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -109,16 +109,14 @@ export default function TenantsPage() {
   const loadAll = useCallback(async () => {
     setLoadError(null);
     try {
-      const [tenantList, outletList, planList] = await Promise.all([
+      const [tenantList, outletList] = await Promise.all([
         api.listTenants(),
         // A MARKETER can't call GET /outlets at all (403) — they never need the full list since
         // their own outlet is fixed/hidden in the create form anyway.
         isSuperAdmin ? api.listOutlets() : Promise.resolve([]),
-        api.listPlans(),
       ]);
       setTenants(tenantList);
       setOutlets(outletList);
-      setPlans(planList);
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : "Failed to load tenants — is the API running?");
     }
@@ -327,7 +325,7 @@ export default function TenantsPage() {
                     <th className="px-4 py-3">Tenant</th>
                     {isSuperAdmin && <th className="px-4 py-3">Outlet</th>}
                     <th className="px-4 py-3">Contact</th>
-                    <th className="px-4 py-3">Plan</th>
+                    <th className="px-4 py-3">Billing</th>
                     <th className="px-4 py-3">License</th>
                     <th className="px-4 py-3">Next Due</th>
                     <th className="px-4 py-3 text-right">Actions</th>
@@ -348,7 +346,7 @@ export default function TenantsPage() {
                       <td className="px-4 py-3 text-xs text-navy/70">
                         {tenant.subscription ? (
                           <>
-                            <p className="font-bold text-navy">{tenant.subscription.plan.name}</p>
+                            <p className="font-bold text-navy">{billingLabel(tenant.subscription)}</p>
                             <PlanPrice tenant={tenant} subscription={tenant.subscription} />
                           </>
                         ) : (
@@ -386,10 +384,10 @@ export default function TenantsPage() {
                   </div>
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <p className="text-[10px] font-bold tracking-wide text-navy/40 uppercase">Plan</p>
+                      <p className="text-[10px] font-bold tracking-wide text-navy/40 uppercase">Billing</p>
                       {tenant.subscription ? (
                         <div className="mt-0.5 text-navy/70">
-                          <p className="font-bold text-navy">{tenant.subscription.plan.name}</p>
+                          <p className="font-bold text-navy">{billingLabel(tenant.subscription)}</p>
                           <PlanPrice tenant={tenant} subscription={tenant.subscription} />
                         </div>
                       ) : (
@@ -415,7 +413,6 @@ export default function TenantsPage() {
         open={formOpen}
         editingTenant={editingTenant}
         outlets={outlets}
-        plans={plans}
         isSuperAdmin={isSuperAdmin}
         ownOutletName={account?.outlet?.name ?? null}
         onClose={() => setFormOpen(false)}

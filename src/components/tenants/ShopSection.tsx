@@ -297,8 +297,8 @@ export function ShopSection({
             <div className="border border-navy/10 bg-cream-dark px-4 py-3">
               <p className="text-[10px] font-bold tracking-wide text-navy/50 uppercase">Add-on</p>
               <div className="mt-1.5">
-                <Badge tone={overview.ecommerceEnabled || overview.planFeatureEcommerce ? "green" : "muted"}>
-                  {overview.ecommerceEnabled ? "ENABLED" : overview.planFeatureEcommerce ? "VIA PLAN" : "OFF"}
+                <Badge tone={overview.ecommerceEnabled ? "green" : "muted"}>
+                  {overview.ecommerceEnabled ? "ENABLED" : "OFF"}
                 </Badge>
               </div>
             </div>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { DateInput } from "@/components/DateInput";
 import { Modal } from "@/components/Modal";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { toCents } from "@/lib/money";
-import type { BillingCycle, BusinessType, Currency, Outlet, Plan, SubscriptionType, Tenant } from "@/lib/types";
+import { defaultFirstDueDate } from "@/lib/billing-terms";
+import type { BusinessType, Currency, Outlet, Tenant } from "@/lib/types";
 
 // Matches the desktop app's own Business Profile screen exactly (reconciled 2026-07-24).
 const BUSINESS_TYPE_OPTIONS: { value: BusinessType; label: string }[] = [
@@ -55,22 +56,22 @@ type FormState = {
   physicalAddress: string;
   ownerPhone: string;
   ownerEmail: string;
-  // Subscription setup — create only, hence not part of toFormState/editingTenant.
-  planId: string;
-  subscriptionType: SubscriptionType;
-  billingCycle: BillingCycle;
-  price: string;
-  maintenanceFee: string;
-  // Drives the FIRST due date (see billing-periods.ts on SERVER) — matters for a tenant who didn't
-  // start using the software the instant this form is submitted (e.g. onboarded on paper, activated
-  // days/weeks later). Defaults to today, same as the server's own schema default, but now a real
-  // editable field instead of silently always "right now."
+  // Billing terms — create only (later changes go through Edit Billing on the tenant's page).
+  // Typed straight in; there are no plans to pick from (retired 2026-12-30).
+  billing: "MONTHLY" | "YEARLY";
+  oneTimeFee: string;
+  recurringFee: string;
+  /** The onboarding day. */
   startDate: string;
-  // Was previously hardcoded TRIAL server-side with no end date at all — the exact bug that made a
-  // brand-new trial tenant immediately show as "payment due now." licenseStatus "ACTIVE" skips the
-  // trial entirely (billing starts from startDate immediately, same as before this existed).
+  /** "ACTIVE" = no trial. */
   licenseStatus: "TRIAL" | "ACTIVE";
   trialEndsAt: string;
+  /** Only used once edited by hand; otherwise the default from defaultFirstDueDate. */
+  nextDueDate: string;
+  maxBranches: string;
+  maxUsers: string;
+  maxDevices: string;
+  ecommerceEnabled: boolean;
 };
 
 /** 30 days is this outlet's own standard trial length — just a sensible prefill, not enforced;
@@ -105,14 +106,17 @@ function emptyForm(ownOutletId: string): FormState {
     physicalAddress: "",
     ownerPhone: "",
     ownerEmail: "",
-    planId: "",
-    subscriptionType: "MONTHLY",
-    billingCycle: "MONTHLY",
-    price: "",
-    maintenanceFee: "",
+    billing: "MONTHLY",
+    oneTimeFee: "",
+    recurringFee: "",
     startDate: new Date().toISOString().slice(0, 10),
     licenseStatus: "TRIAL",
     trialEndsAt: defaultTrialEndsAt(new Date().toISOString().slice(0, 10)),
+    nextDueDate: "",
+    maxBranches: "1",
+    maxUsers: "5",
+    maxDevices: "5",
+    ecommerceEnabled: false,
   };
 }
 
@@ -139,17 +143,18 @@ function toFormState(tenant: Tenant): FormState {
     physicalAddress: tenant.physicalAddress ?? "",
     ownerPhone: tenant.ownerPhone ?? "",
     ownerEmail: tenant.ownerEmail ?? "",
-    // Not editable here — subscription lives on its own action, see the tenant detail page.
-    planId: "",
-    subscriptionType: "MONTHLY",
-    billingCycle: "MONTHLY",
-    price: "",
-    maintenanceFee: "",
+    // Not editable here — billing and the license live on the tenant detail page.
+    billing: "MONTHLY",
+    oneTimeFee: "",
+    recurringFee: "",
     startDate: new Date().toISOString().slice(0, 10),
-    // Not editable here either — same as planId etc. above, license status/trial end live on the
-    // tenant detail page's own License section once a tenant already exists.
     licenseStatus: "TRIAL",
     trialEndsAt: "",
+    nextDueDate: "",
+    maxBranches: String(tenant.maxBranches),
+    maxUsers: String(tenant.maxUsers),
+    maxDevices: String(tenant.maxDevices),
+    ecommerceEnabled: tenant.ecommerceEnabled,
   };
 }
 
@@ -167,7 +172,6 @@ export function TenantFormModal({
   open,
   editingTenant,
   outlets,
-  plans,
   isSuperAdmin,
   ownOutletName,
   onClose,
@@ -176,7 +180,6 @@ export function TenantFormModal({
   open: boolean;
   editingTenant: Tenant | null;
   outlets: Outlet[];
-  plans: Plan[];
   isSuperAdmin: boolean;
   ownOutletName: string | null;
   onClose: () => void;
@@ -185,6 +188,7 @@ export function TenantFormModal({
   const { account } = useAuth();
   const [form, setForm] = useState<FormState>(() => emptyForm(account?.outletId ?? ""));
   const [slugTouched, setSlugTouched] = useState(false);
+  const [dueTouched, setDueTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -196,15 +200,14 @@ export function TenantFormModal({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setForm(editingTenant ? toFormState(editingTenant) : emptyForm(account?.outletId ?? ""));
     setSlugTouched(false);
+    setDueTouched(false);
     setError(null);
     setFieldErrors({});
   }, [open, editingTenant, account?.outletId]);
 
-  // Only plans belonging to whichever outlet is currently selected — the effective outlet is
-  // forced to the marketer's own on the server regardless, but the picker should still only ever
-  // offer that outlet's own catalog.
-  const availablePlans = useMemo(() => plans.filter((plan) => plan.outletId === form.outletId), [plans, form.outletId]);
-  const selectedPlan = availablePlans.find((plan) => plan.id === form.planId) ?? null;
+  // Follows the billing, onboarding date and trial until edited by hand.
+  const trialEndsAt = form.licenseStatus === "TRIAL" ? form.trialEndsAt || null : null;
+  const firstDueDate = dueTouched ? form.nextDueDate : defaultFirstDueDate(form.billing, form.startDate, trialEndsAt);
 
   function updateField<K extends keyof FormState>(key: K, value: FormState[K]): void {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -214,24 +217,6 @@ export function TenantFormModal({
     updateField("name", value);
     if (!editingTenant && !slugTouched) {
       updateField("slug", slugify(value));
-    }
-  }
-
-  function handlePlanChange(planId: string): void {
-    updateField("planId", planId);
-    const plan = availablePlans.find((p) => p.id === planId);
-    if (!plan) return;
-    // Prefill price/maintenance from the plan's own list price — still editable, e.g. for a
-    // negotiated discount.
-    if (plan.monthlyPriceCents !== null) {
-      updateField("subscriptionType", "MONTHLY");
-      updateField("billingCycle", "MONTHLY");
-      updateField("price", (plan.monthlyPriceCents / 100).toFixed(2));
-    } else if (plan.purchasePriceCents !== null) {
-      updateField("subscriptionType", "LIFETIME");
-      updateField("billingCycle", plan.annualMaintenanceCents !== null ? "YEARLY" : "ONCE");
-      updateField("price", (plan.purchasePriceCents / 100).toFixed(2));
-      updateField("maintenanceFee", plan.annualMaintenanceCents !== null ? (plan.annualMaintenanceCents / 100).toFixed(2) : "");
     }
   }
 
@@ -277,14 +262,16 @@ export function TenantFormModal({
           contactEmail: form.contactEmail,
           contactPhone: form.contactPhone || null,
           notes: form.notes || null,
-          planId: form.planId,
-          subscriptionType: form.subscriptionType,
-          billingCycle: form.billingCycle,
-          priceCents: toCents(form.price),
-          maintenanceFeeCents: form.maintenanceFee.trim() ? toCents(form.maintenanceFee) : null,
-          startDate: form.startDate || undefined,
-          licenseStatus: form.licenseStatus,
-          trialEndsAt: form.licenseStatus === "TRIAL" ? form.trialEndsAt : null,
+          billing: form.billing,
+          oneTimeFeeCents: form.billing === "YEARLY" && form.oneTimeFee.trim() ? toCents(form.oneTimeFee) : 0,
+          recurringFeeCents: form.recurringFee.trim() ? toCents(form.recurringFee) : 0,
+          startDate: form.startDate,
+          trialEndsAt,
+          nextDueDate: firstDueDate || null,
+          maxBranches: Number(form.maxBranches),
+          maxUsers: Number(form.maxUsers),
+          maxDevices: Number(form.maxDevices),
+          ecommerceEnabled: form.ecommerceEnabled,
         });
       }
       onSaved();
@@ -312,7 +299,7 @@ export function TenantFormModal({
       description={
         editingTenant
           ? "Core profile fields only — subscription and license live on the tenant's own detail page."
-          : "Name, slug, contact email, and a plan are required — everything else can be filled in later."
+          : "Name, slug, contact email and billing are required — everything else can be filled in later."
       }
       widthClassName="max-w-2xl"
     >
@@ -421,74 +408,44 @@ export function TenantFormModal({
 
         {!editingTenant && (
           <div className="space-y-4 border-t border-navy/10 pt-4">
-            <p className="text-[11px] font-bold tracking-wide text-green uppercase">Subscription Setup</p>
-
-            <Select
-              label="Plan"
-              value={form.planId}
-              onChange={handlePlanChange}
-              options={[
-                { value: "", label: availablePlans.length === 0 ? "No plans for this outlet yet" : "Select plan" },
-                ...availablePlans.map((plan) => ({ value: plan.id, label: plan.name })),
-              ]}
-            />
+            <p className="text-[11px] font-bold tracking-wide text-green uppercase">Billing</p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <Field
-                  label="Start Date"
-                  type="date"
-                  value={form.startDate}
-                  onChange={(v) => updateField("startDate", v)}
-                  required
-                />
-                <p className="mt-1 text-[11px] text-navy/50">
-                  When this tenant actually starts using the software — not necessarily today.
-                  {form.licenseStatus === "TRIAL"
-                    ? " While on trial, nothing is due regardless of this date — see Trial Ends below."
-                    : form.billingCycle === "YEARLY"
-                      ? " Their first maintenance fee falls due the following January 1st."
-                      : " Their first payment falls due one month from this date."}
-                </p>
-              </div>
               <Select
-                label="Subscription Type"
-                value={form.subscriptionType}
-                onChange={(v) => updateField("subscriptionType", v as SubscriptionType)}
+                label="Billing"
+                value={form.billing}
+                onChange={(v) => updateField("billing", v as FormState["billing"])}
                 options={[
                   { value: "MONTHLY", label: "Monthly" },
-                  { value: "LIFETIME", label: "Lifetime" },
-                  { value: "CUSTOM", label: "Custom" },
-                ]}
-              />
-              <Select
-                label="Billing Cycle"
-                value={form.billingCycle}
-                onChange={(v) => updateField("billingCycle", v as BillingCycle)}
-                options={[
-                  { value: "MONTHLY", label: "Monthly" },
-                  { value: "YEARLY", label: "Yearly" },
-                  { value: "ONCE", label: "Once" },
+                  { value: "YEARLY", label: "Yearly (one-time + yearly fee)" },
                 ]}
               />
               <Field
-                label={form.subscriptionType === "LIFETIME" ? "Purchase Price" : "Price"}
-                type="number"
-                value={form.price}
-                onChange={(v) => updateField("price", v)}
+                label="Onboarding Date"
+                type="date"
+                value={form.startDate}
+                onChange={(v) => updateField("startDate", v)}
                 required
-                error={fieldError("priceCents")}
               />
-              {form.subscriptionType === "LIFETIME" && (
+              {form.billing === "YEARLY" && (
                 <Field
-                  label="Annual Maintenance Fee (optional)"
+                  label={`One-time Fee (${form.currency})`}
                   type="number"
-                  value={form.maintenanceFee}
-                  onChange={(v) => updateField("maintenanceFee", v)}
+                  value={form.oneTimeFee}
+                  onChange={(v) => updateField("oneTimeFee", v)}
+                  error={fieldError("oneTimeFeeCents")}
                 />
               )}
+              <Field
+                label={`${form.billing === "YEARLY" ? "Yearly Fee" : "Monthly Fee"} (${form.currency})`}
+                type="number"
+                value={form.recurringFee}
+                onChange={(v) => updateField("recurringFee", v)}
+                required={form.billing === "MONTHLY"}
+                error={fieldError("recurringFeeCents")}
+              />
               <Select
-                label="License Status"
+                label="Free Trial"
                 value={form.licenseStatus}
                 onChange={(v) => {
                   const status = v as "TRIAL" | "ACTIVE";
@@ -498,32 +455,55 @@ export function TenantFormModal({
                   }
                 }}
                 options={[
-                  { value: "TRIAL", label: "Trial" },
-                  { value: "ACTIVE", label: "Active (no trial)" },
+                  { value: "TRIAL", label: "Yes" },
+                  { value: "ACTIVE", label: "No trial" },
                 ]}
               />
               {form.licenseStatus === "TRIAL" && (
-                <div>
-                  <Field
-                    label="Trial Ends"
-                    type="date"
-                    value={form.trialEndsAt}
-                    onChange={(v) => updateField("trialEndsAt", v)}
-                    required
-                    error={fieldError("trialEndsAt")}
-                  />
-                  <p className="mt-1 text-[11px] text-navy/50">
-                    Nothing is due until this date — their first payment falls due right after.
-                  </p>
-                </div>
+                <Field
+                  label="Trial Ends"
+                  type="date"
+                  value={form.trialEndsAt}
+                  onChange={(v) => updateField("trialEndsAt", v)}
+                  required
+                  error={fieldError("trialEndsAt")}
+                />
               )}
+              <div className="sm:col-span-2">
+                <Field
+                  label="First Payment Due"
+                  type="date"
+                  value={firstDueDate}
+                  onChange={(v) => {
+                    setDueTouched(true);
+                    updateField("nextDueDate", v);
+                  }}
+                  required
+                  error={fieldError("nextDueDate")}
+                />
+                <p className="mt-1 text-[11px] text-navy/50">
+                  {form.billing === "YEARLY"
+                    ? "Defaults to a year after onboarding. Every later yearly fee falls on this same day and month."
+                    : "Defaults to the month the trial ends (or the onboarding month with no trial)."}
+                </p>
+              </div>
             </div>
-            {selectedPlan && (
-              <p className="text-[11px] text-navy/50">
-                {selectedPlan.maxBranches} branch{selectedPlan.maxBranches === 1 ? "" : "es"} &middot; {selectedPlan.maxUsers} users
-                &middot; {selectedPlan.maxDevices} devices included with this plan.
-              </p>
-            )}
+
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Max Branches" type="number" value={form.maxBranches} onChange={(v) => updateField("maxBranches", v)} required error={fieldError("maxBranches")} />
+              <Field label="Max Users" type="number" value={form.maxUsers} onChange={(v) => updateField("maxUsers", v)} required error={fieldError("maxUsers")} />
+              <Field label="Max Devices" type="number" value={form.maxDevices} onChange={(v) => updateField("maxDevices", v)} required error={fieldError("maxDevices")} />
+            </div>
+
+            <label className="flex items-center gap-2 text-sm font-semibold text-navy">
+              <input
+                type="checkbox"
+                checked={form.ecommerceEnabled}
+                onChange={(e) => updateField("ecommerceEnabled", e.target.checked)}
+                className="size-4 accent-blue"
+              />
+              Online store (website)
+            </label>
           </div>
         )}
 

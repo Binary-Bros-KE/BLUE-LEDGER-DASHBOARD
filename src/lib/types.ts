@@ -25,7 +25,6 @@ export type BillingCycle = "MONTHLY" | "YEARLY" | "ONCE";
 export type SubscriptionBillingStatus = "ACTIVE" | "PAST_DUE" | "CANCELLED";
 export type SupportStatus = "ACTIVE" | "EXPIRED" | "LIFETIME";
 export type PaymentStatus = "PAID" | "PENDING" | "FAILED";
-export type PlanStatus = "ACTIVE" | "INACTIVE";
 
 export type Outlet = {
   id: string;
@@ -69,56 +68,6 @@ export type OutletMpesaSettingsSaveInput = {
   tillNumber: string;
   accountReference?: string;
 };
-
-export type Plan = {
-  id: string;
-  outletId: string;
-  name: string;
-  monthlyPriceCents: number | null;
-  purchasePriceCents: number | null;
-  annualMaintenanceCents: number | null;
-  maxBranches: number;
-  maxUsers: number;
-  maxDevices: number;
-  supportLevel: string | null;
-  description: string | null;
-  status: PlanStatus;
-  featureInventory: boolean;
-  featureSales: boolean;
-  featureQuotations: boolean;
-  featurePurchaseOrders: boolean;
-  featureExpenses: boolean;
-  featurePayroll: boolean;
-  featureCrm: boolean;
-  featureMultiStore: boolean;
-  featureCloudSync: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type PlanCreateInput = {
-  outletId: string;
-  name: string;
-  monthlyPriceCents?: number | null;
-  purchasePriceCents?: number | null;
-  annualMaintenanceCents?: number | null;
-  maxBranches?: number;
-  maxUsers?: number;
-  maxDevices?: number;
-  supportLevel?: string | null;
-  description?: string | null;
-  featureInventory?: boolean;
-  featureSales?: boolean;
-  featureQuotations?: boolean;
-  featurePurchaseOrders?: boolean;
-  featureExpenses?: boolean;
-  featurePayroll?: boolean;
-  featureCrm?: boolean;
-  featureMultiStore?: boolean;
-  featureCloudSync?: boolean;
-};
-
-export type PlanUpdateInput = Partial<Omit<PlanCreateInput, "outletId">> & { status?: PlanStatus };
 
 export type License = {
   id: string;
@@ -181,8 +130,6 @@ export type Location = {
 export type Subscription = {
   id: string;
   tenantId: string;
-  planId: string;
-  plan: Plan;
   subscriptionType: SubscriptionType;
   billingCycle: BillingCycle;
   status: SubscriptionBillingStatus;
@@ -198,7 +145,6 @@ export type Subscription = {
 };
 
 export type SubscriptionUpdateInput = Partial<{
-  planId: string;
   subscriptionType: SubscriptionType;
   billingCycle: BillingCycle;
   status: SubscriptionBillingStatus;
@@ -323,8 +269,12 @@ export type Tenant = {
   lastCloudSync: string | null;
   pendingSyncRecords: number;
   notes: string | null;
-  /** Per-tenant exception to the Plan's own maxDevices — null means "use the plan's value". */
-  maxDevicesOverride: number | null;
+  /** What the business may have (entered at onboarding, changed on Edit Billing). */
+  maxBranches: number;
+  maxUsers: number;
+  maxDevices: number;
+  /** Online store (website) add-on. */
+  ecommerceEnabled: boolean;
   /** Admin-only switch: when true, invoice editing is disabled on every device and the mobile app. */
   invoiceEditsDisabled: boolean;
   /** Admin-only switch: when true, invoices (and quotations converted into them) can draw stock
@@ -372,17 +322,21 @@ export type TenantCreateInput = {
   contactPhone?: string | null;
   notes?: string | null;
 
-  planId: string;
-  subscriptionType: SubscriptionType;
-  billingCycle: BillingCycle;
-  priceCents: number;
-  maintenanceFeeCents?: number | null;
-  startDate?: string;
-  // Defaults to TRIAL server-side if omitted — see billing-periods.ts's resolveBillingAnchorDate for
-  // why trialEndsAt matters: without it, a trial tenant's billing clock starts immediately instead of
-  // once their trial actually ends.
-  licenseStatus?: "TRIAL" | "ACTIVE";
-  trialEndsAt?: string | null;
+  billing: "MONTHLY" | "YEARLY";
+  /** Yearly only: the purchase price, paid once. */
+  oneTimeFeeCents: number;
+  /** The monthly fee, or the yearly maintenance fee. */
+  recurringFeeCents: number;
+  /** The onboarding day. */
+  startDate: string;
+  /** Null = no trial. */
+  trialEndsAt: string | null;
+  /** The first payment's due date (null = the server's default). */
+  nextDueDate: string | null;
+  maxBranches: number;
+  maxUsers: number;
+  maxDevices: number;
+  ecommerceEnabled: boolean;
 };
 
 export type TenantUpdateInput = Partial<{
@@ -407,7 +361,9 @@ export type TenantUpdateInput = Partial<{
   physicalAddress: string | null;
   ownerPhone: string | null;
   ownerEmail: string | null;
-  maxDevicesOverride: number | null;
+  maxBranches: number;
+  maxUsers: number;
+  maxDevices: number;
   invoiceEditsDisabled: boolean;
   invoiceStockFromMainStore: boolean;
   dropshippingEnabled: boolean;
@@ -536,10 +492,8 @@ export type WebStore = {
 
 export type ShopOverview = {
   store: WebStore | null;
-  /** per-tenant à-la-carte flag */
+  /** the business's e-commerce switch */
   ecommerceEnabled: boolean;
-  /** plan-tier flag */
-  planFeatureEcommerce: boolean;
   storefrontBaseDomain: string;
   storefrontPublicHost: string | null;
   fulfilmentLocationName: string | null;

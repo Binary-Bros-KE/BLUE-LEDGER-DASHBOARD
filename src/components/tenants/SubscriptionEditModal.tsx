@@ -5,57 +5,52 @@ import { DateInput } from "@/components/DateInput";
 import { Modal } from "@/components/Modal";
 import { api, ApiError } from "@/lib/api";
 import { fromCents, toCents } from "@/lib/money";
-import type { BillingCycle, BillingPeriodEntry, Plan, Subscription, SubscriptionBillingStatus, SubscriptionType } from "@/lib/types";
+import type { BillingPeriodEntry, Subscription, SubscriptionBillingStatus, Tenant } from "@/lib/types";
 
+/** The same few terms the onboarding form asks for (plans were retired 2026-12-30). */
 type FormState = {
-  planId: string;
-  subscriptionType: SubscriptionType;
-  billingCycle: BillingCycle;
+  billing: "MONTHLY" | "YEARLY";
+  oneTimeFee: string;
+  recurringFee: string;
   status: SubscriptionBillingStatus;
-  price: string;
-  maintenanceFee: string;
   nextDueDate: string;
-  maintenanceExpiry: string;
-  supportExpiry: string;
+  maxBranches: string;
+  maxUsers: string;
+  maxDevices: string;
 };
 
 function toDateInput(value: string | null): string {
   return value ? value.slice(0, 10) : "";
 }
 
-function toFormState(subscription: Subscription): FormState {
+function toFormState(tenant: Tenant, subscription: Subscription): FormState {
+  const monthly = subscription.billingCycle === "MONTHLY";
   return {
-    planId: subscription.planId,
-    subscriptionType: subscription.subscriptionType,
-    billingCycle: subscription.billingCycle,
+    billing: monthly ? "MONTHLY" : "YEARLY",
+    oneTimeFee: monthly ? "" : fromCents(subscription.priceCents),
+    recurringFee: monthly ? fromCents(subscription.priceCents) : fromCents(subscription.maintenanceFeeCents),
     status: subscription.status,
-    price: fromCents(subscription.priceCents),
-    maintenanceFee: fromCents(subscription.maintenanceFeeCents),
     nextDueDate: toDateInput(subscription.nextDueDate),
-    maintenanceExpiry: toDateInput(subscription.maintenanceExpiry),
-    supportExpiry: toDateInput(subscription.supportExpiry),
+    maxBranches: String(tenant.maxBranches),
+    maxUsers: String(tenant.maxUsers),
+    maxDevices: String(tenant.maxDevices),
   };
 }
 
 export function SubscriptionEditModal({
   open,
-  tenantId,
-  tenantOutletId,
+  tenant,
   subscription,
-  plans,
   onClose,
   onSaved,
 }: {
   open: boolean;
-  tenantId: string;
-  /** The TENANT's outlet — its current plan can belong to another one if the tenant was moved. */
-  tenantOutletId: string;
+  tenant: Tenant;
   subscription: Subscription;
-  plans: Plan[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [form, setForm] = useState<FormState>(() => toFormState(subscription));
+  const [form, setForm] = useState<FormState>(() => toFormState(tenant, subscription));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<BillingPeriodEntry[]>([]);
@@ -64,12 +59,12 @@ export function SubscriptionEditModal({
   useEffect(() => {
     if (!open) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setForm(toFormState(subscription));
+    setForm(toFormState(tenant, subscription));
     setError(null);
     setWaive(false);
     let cancelled = false;
     api
-      .getPaymentSchedule(tenantId)
+      .getPaymentSchedule(tenant.id)
       .then((result) => {
         if (!cancelled) setSchedule(result.periods);
       })
@@ -79,12 +74,16 @@ export function SubscriptionEditModal({
     return () => {
       cancelled = true;
     };
-  }, [open, subscription, tenantId]);
+  }, [open, subscription, tenant]);
+
+  const recurringCents = form.recurringFee.trim() ? toCents(form.recurringFee) : 0;
+  // Stored like the onboarding form stores it: yearly = LIFETIME (one-time price + yearly fee; no
+  // yearly fee = ONCE), monthly = MONTHLY at the monthly fee.
+  const billingCycle = form.billing === "MONTHLY" ? "MONTHLY" : recurringCents > 0 ? "YEARLY" : "ONCE";
 
   // Unpaid periods before the chosen due date's own period — saving waives them (KES 0 "WAIVED"
   // payments), since the calendar and Pay Now always count from the start, never from this date.
-  const cutoff =
-    form.billingCycle === "MONTHLY" ? form.nextDueDate.slice(0, 7) : form.billingCycle === "YEARLY" ? form.nextDueDate.slice(0, 4) : "";
+  const cutoff = billingCycle === "MONTHLY" ? form.nextDueDate.slice(0, 7) : billingCycle === "YEARLY" ? form.nextDueDate.slice(0, 4) : "";
   const skipped = cutoff ? schedule.filter((entry) => entry.status !== "paid" && entry.key < cutoff) : [];
 
   function updateField<K extends keyof FormState>(key: K, value: FormState[K]): void {
@@ -96,132 +95,76 @@ export function SubscriptionEditModal({
     setSaving(true);
     setError(null);
     try {
-      await api.updateSubscription(tenantId, {
-        planId: form.planId,
-        subscriptionType: form.subscriptionType,
-        billingCycle: form.billingCycle,
+      const monthly = form.billing === "MONTHLY";
+      await api.updateSubscription(tenant.id, {
+        subscriptionType: monthly ? "MONTHLY" : "LIFETIME",
+        billingCycle,
         status: form.status,
-        priceCents: toCents(form.price),
-        maintenanceFeeCents: form.maintenanceFee.trim() ? toCents(form.maintenanceFee) : null,
+        priceCents: monthly ? recurringCents : form.oneTimeFee.trim() ? toCents(form.oneTimeFee) : 0,
+        maintenanceFeeCents: !monthly && recurringCents > 0 ? recurringCents : null,
         nextDueDate: form.nextDueDate || null,
-        maintenanceExpiry: form.maintenanceExpiry || null,
-        supportExpiry: form.supportExpiry || null,
         waiveUnpaidBefore: skipped.length > 0 && waive,
+      });
+      await api.updateTenant(tenant.id, {
+        maxBranches: Number(form.maxBranches),
+        maxUsers: Number(form.maxUsers),
+        maxDevices: Number(form.maxDevices),
       });
       onSaved();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to update subscription");
+      setError(err instanceof ApiError ? err.message : "Failed to update billing");
     } finally {
       setSaving(false);
     }
   }
 
-  // Plans from the tenant's own outlet. A current plan from another outlet (the tenant was moved)
-  // stays listed so the form can still save other changes, but is flagged so it gets replaced.
-  const planFromOtherOutlet = subscription.plan.outletId !== tenantOutletId;
-  const plansForOutlet = plans.filter((plan) => plan.outletId === tenantOutletId);
-  const planOptions = planFromOtherOutlet ? [subscription.plan, ...plansForOutlet] : plansForOutlet;
+  const yearly = form.billing === "YEARLY";
 
   return (
-    <Modal open={open} onClose={onClose} title="Edit Subscription" widthClassName="max-w-lg">
+    <Modal open={open} onClose={onClose} title="Edit Billing" widthClassName="max-w-lg">
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div className="border border-red/30 bg-red/10 px-4 py-2.5 text-sm font-semibold text-red">{error}</div>}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <SelectField
+            label="Billing"
+            value={form.billing}
+            onChange={(v) => updateField("billing", v as FormState["billing"])}
+            options={[
+              { value: "MONTHLY", label: "Monthly" },
+              { value: "YEARLY", label: "Yearly (one-time + yearly fee)" },
+            ]}
+          />
+          <SelectField
+            label="Billing Status"
+            value={form.status}
+            onChange={(v) => updateField("status", v as SubscriptionBillingStatus)}
+            options={[
+              { value: "ACTIVE", label: "Active" },
+              { value: "PAST_DUE", label: "Past Due" },
+              { value: "CANCELLED", label: "Cancelled" },
+            ]}
+          />
+          {yearly && (
+            <NumberField label={`One-time Fee (${tenant.currency})`} value={form.oneTimeFee} onChange={(v) => updateField("oneTimeFee", v)} />
+          )}
+          <NumberField
+            label={`${yearly ? "Yearly Fee" : "Monthly Fee"} (${tenant.currency})`}
+            value={form.recurringFee}
+            onChange={(v) => updateField("recurringFee", v)}
+            required={!yearly}
+          />
           <label className="block sm:col-span-2">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Plan</span>
-            <select
-              value={form.planId}
-              onChange={(e) => updateField("planId", e.target.value)}
-              className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
-            >
-              {planOptions.map((plan) => (
-                <option key={plan.id} value={plan.id}>
-                  {plan.name}
-                  {planFromOtherOutlet && plan.id === subscription.plan.id ? " (another outlet's plan)" : ""}
-                </option>
-              ))}
-            </select>
-            {planFromOtherOutlet && form.planId === subscription.plan.id && (
-              <span className="mt-1 block text-[11px] font-semibold text-gold-text">
-                This plan belongs to another outlet — the tenant was probably moved. Pick one of this outlet's plans.
-              </span>
-            )}
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Type</span>
-            <select
-              value={form.subscriptionType}
-              onChange={(e) => updateField("subscriptionType", e.target.value as SubscriptionType)}
-              className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
-            >
-              <option value="MONTHLY">Monthly</option>
-              <option value="LIFETIME">Lifetime</option>
-              <option value="CUSTOM">Custom</option>
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Billing Cycle</span>
-            <select
-              value={form.billingCycle}
-              onChange={(e) => updateField("billingCycle", e.target.value as BillingCycle)}
-              className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
-            >
-              <option value="MONTHLY">Monthly</option>
-              <option value="YEARLY">Yearly</option>
-              <option value="ONCE">Once</option>
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Billing Status</span>
-            <select
-              value={form.status}
-              onChange={(e) => updateField("status", e.target.value as SubscriptionBillingStatus)}
-              className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
-            >
-              <option value="ACTIVE">Active</option>
-              <option value="PAST_DUE">Past Due</option>
-              <option value="CANCELLED">Cancelled</option>
-            </select>
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Price</span>
-            <input
-              type="number"
-              value={form.price}
-              onChange={(e) => updateField("price", e.target.value)}
-              className="mt-1.5 w-full border border-navy/20 px-3 py-2 text-sm outline-none focus:border-blue"
-            />
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Maintenance Fee</span>
-            <input
-              type="number"
-              value={form.maintenanceFee}
-              onChange={(e) => updateField("maintenanceFee", e.target.value)}
-              className="mt-1.5 w-full border border-navy/20 px-3 py-2 text-sm outline-none focus:border-blue"
-            />
-          </label>
-
-          <label className="block">
             <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Next Due Date</span>
             <DateInput value={form.nextDueDate} onChange={(v) => updateField("nextDueDate", v)} />
+            {yearly && <span className="mt-1 block text-[11px] text-navy/50">Every later yearly fee falls on this same day and month.</span>}
           </label>
+        </div>
 
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Maintenance Expiry</span>
-            <DateInput value={form.maintenanceExpiry} onChange={(v) => updateField("maintenanceExpiry", v)} />
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Support Expiry</span>
-            <DateInput value={form.supportExpiry} onChange={(v) => updateField("supportExpiry", v)} />
-          </label>
+        <div className="grid grid-cols-3 gap-3 border-t border-navy/10 pt-4">
+          <NumberField label="Max Branches" value={form.maxBranches} onChange={(v) => updateField("maxBranches", v)} required min={1} />
+          <NumberField label="Max Users" value={form.maxUsers} onChange={(v) => updateField("maxUsers", v)} required min={1} />
+          <NumberField label="Max Devices" value={form.maxDevices} onChange={(v) => updateField("maxDevices", v)} required min={1} />
         </div>
 
         {skipped.length > 0 && (
@@ -256,5 +199,62 @@ export function SubscriptionEditModal({
         </div>
       </form>
     </Modal>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  onChange,
+  required = false,
+  min = 0,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+  min?: number;
+}) {
+  return (
+    <label className="block">
+      <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">{label}</span>
+      <input
+        type="number"
+        min={min}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required={required}
+        className="mt-1.5 w-full border border-navy/20 px-3 py-2 text-sm outline-none focus:border-blue"
+      />
+    </label>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+}) {
+  return (
+    <label className="block">
+      <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Copy, Loader2, Monitor, Pencil, Plus, ShieldCheck, ShieldOff, Store } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { DeviceLimitEditModal } from "@/components/tenants/DeviceLimitEditModal";
 import { CustomProfilesSection } from "@/components/tenants/CustomProfilesSection";
 import { DeviceRenameModal } from "@/components/tenants/DeviceRenameModal";
 import { DropshipSection } from "@/components/tenants/DropshipSection";
@@ -21,7 +20,8 @@ import { useAuth } from "@/lib/auth-context";
 import { formatDate as formatDateOnly, formatDateTime as formatDateTimeValue } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { ONE_TIME_FEE_TONE, oneTimeFeeStatus } from "@/lib/one-time-fee";
-import type { Device, LicenseStatus, Outlet, Plan, SubscriptionPayment, Tenant } from "@/lib/types";
+import { billingLabel } from "@/lib/billing-terms";
+import type { Device, LicenseStatus, Outlet, SubscriptionPayment, Tenant } from "@/lib/types";
 
 const LICENSE_TONE: Record<LicenseStatus, "blue" | "green" | "red" | "muted"> = {
   TRIAL: "blue",
@@ -42,10 +42,11 @@ function formatDateTime(value: string | null): string {
   return value ? formatDateTimeValue(value) : "—";
 }
 
-/** The plan's price; for a one-time purchase (YEARLY / ONCE plans) also whether it has been paid. */
+/** A yearly / one-time business's purchase price and whether it has been paid (nothing for monthly:
+ * its price is the Monthly Fee tile). */
 function OneTimeFeeTile({ tenant, subscription }: { tenant: Tenant; subscription: NonNullable<Tenant["subscription"]> }) {
   const status = oneTimeFeeStatus(subscription, tenant.oneTimePaidCents ?? 0, tenant.currency);
-  if (!status) return <InfoTile label="Price" value={formatCents(subscription.priceCents, tenant.currency)} />;
+  if (!status) return null;
   return (
     <div className="border border-navy/10 bg-cream-dark px-4 py-3">
       <p className="text-[10px] font-bold tracking-wide text-navy/50 uppercase">One-time Fee</p>
@@ -114,7 +115,6 @@ function TenantDetail() {
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [payments, setPayments] = useState<SubscriptionPayment[] | null>(null);
   const [devices, setDevices] = useState<Device[]>([]);
-  const [plans, setPlans] = useState<Plan[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -126,7 +126,6 @@ function TenantDetail() {
   const [licenseEditOpen, setLicenseEditOpen] = useState(false);
   const [subscriptionEditOpen, setSubscriptionEditOpen] = useState(false);
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
-  const [deviceLimitEditOpen, setDeviceLimitEditOpen] = useState(false);
   const [invoiceEditsBusy, setInvoiceEditsBusy] = useState(false);
   const [invoiceStockBusy, setInvoiceStockBusy] = useState(false);
   const [postersBusy, setPostersBusy] = useState(false);
@@ -135,11 +134,10 @@ function TenantDetail() {
   const loadAll = useCallback(async () => {
     setLoadError(null);
     try {
-      const [tenantResult, paymentList, deviceList, planList, outletList] = await Promise.all([
+      const [tenantResult, paymentList, deviceList, outletList] = await Promise.all([
         api.getTenant(params.id),
         api.listPayments(params.id),
         api.listDevices(params.id),
-        api.listPlans(),
         // A MARKETER can't call GET /outlets at all (403) — they never need the full list since
         // reassigning a tenant's outlet is a SUPER_ADMIN-only action anyway.
         isSuperAdmin ? api.listOutlets() : Promise.resolve([]),
@@ -147,7 +145,6 @@ function TenantDetail() {
       setTenant(tenantResult);
       setPayments(paymentList);
       setDevices(deviceList);
-      setPlans(planList);
       setOutlets(outletList);
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : "Failed to load tenant");
@@ -187,8 +184,7 @@ function TenantDetail() {
   }
 
   const { license, subscription } = tenant;
-  const planDefaultMaxDevices = subscription?.plan.maxDevices ?? 1;
-  const effectiveMaxDevices = tenant.maxDevicesOverride ?? planDefaultMaxDevices;
+  const effectiveMaxDevices = tenant.maxDevices;
   const activeDeviceCount = devices.filter((device) => device.status === "ACTIVE").length;
 
   const tenantId = tenant.id;
@@ -356,7 +352,7 @@ function TenantDetail() {
       {subscription && (
         <section className="border border-navy/15 bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-lg">Subscription</h2>
+            <h2 className="font-display text-lg">Billing</h2>
             {isSuperAdmin && (
               <button
                 type="button"
@@ -369,9 +365,8 @@ function TenantDetail() {
             )}
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <InfoTile label="Plan" value={subscription.plan.name} />
-            <InfoTile label="Type" value={subscription.subscriptionType} />
-            <InfoTile label="Billing Cycle" value={subscription.billingCycle} />
+            <InfoTile label="Billing" value={billingLabel(subscription)} />
+            <InfoTile label="Limits" value={`${tenant.maxBranches} branch${tenant.maxBranches === 1 ? "" : "es"} · ${tenant.maxUsers} users · ${tenant.maxDevices} devices`} />
             <div className="border border-navy/10 bg-cream-dark px-4 py-3">
               <p className="text-[10px] font-bold tracking-wide text-navy/50 uppercase">Billing Status</p>
               <div className="mt-1.5">
@@ -381,8 +376,11 @@ function TenantDetail() {
               </div>
             </div>
             <OneTimeFeeTile tenant={tenant} subscription={subscription} />
-            <InfoTile label="Maintenance Fee" value={formatCents(subscription.maintenanceFeeCents, tenant.currency)} />
-            <InfoTile label="Subscription Start" value={formatDate(subscription.startDate)} />
+            <InfoTile
+              label={subscription.billingCycle === "MONTHLY" ? "Monthly Fee" : "Yearly Fee"}
+              value={formatCents(subscription.billingCycle === "MONTHLY" ? subscription.priceCents : subscription.maintenanceFeeCents, tenant.currency)}
+            />
+            <InfoTile label="Onboarded" value={formatDate(subscription.startDate)} />
             <InfoTile label="Next Due Date" value={formatDate(subscription.nextDueDate)} />
             <InfoTile label="Maintenance Expiry" value={formatDate(subscription.maintenanceExpiry)} />
             <InfoTile label="Support Expiry" value={formatDate(subscription.supportExpiry)} />
@@ -578,20 +576,9 @@ function TenantDetail() {
             <h2 className="font-display text-lg">Devices</h2>
             <p className="mt-1 text-sm text-navy/60">
               Every install that has activated against this license &middot; {activeDeviceCount} of {effectiveMaxDevices} device
-              {effectiveMaxDevices === 1 ? "" : "s"} in use
-              {tenant.maxDevicesOverride !== null && <span className="text-navy/40"> (override — plan default is {planDefaultMaxDevices})</span>}.
+              {effectiveMaxDevices === 1 ? "" : "s"} in use (change the limit on Edit Billing).
             </p>
           </div>
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => setDeviceLimitEditOpen(true)}
-              className="inline-flex items-center gap-1.5 border border-navy/20 px-3 py-2 text-xs font-bold tracking-wide text-navy transition hover:bg-cream-dark"
-            >
-              <Pencil className="size-3.5" aria-hidden="true" />
-              EDIT DEVICE LIMIT
-            </button>
-          )}
         </div>
 
         <div className="mt-5 overflow-x-auto border border-navy/10">
@@ -715,7 +702,6 @@ function TenantDetail() {
         open={tenantEditOpen}
         editingTenant={tenant}
         outlets={outlets}
-        plans={plans}
         isSuperAdmin={isSuperAdmin}
         ownOutletName={account?.outlet?.name ?? null}
         onClose={() => setTenantEditOpen(false)}
@@ -761,10 +747,8 @@ function TenantDetail() {
       {subscription && (
         <SubscriptionEditModal
           open={subscriptionEditOpen}
-          tenantId={tenant.id}
-          tenantOutletId={tenant.outletId}
+          tenant={tenant}
           subscription={subscription}
-          plans={plans}
           onClose={() => setSubscriptionEditOpen(false)}
           onSaved={() => {
             setSubscriptionEditOpen(false);
@@ -787,18 +771,6 @@ function TenantDetail() {
           }}
         />
       )}
-
-      <DeviceLimitEditModal
-        open={deviceLimitEditOpen}
-        tenantId={tenant.id}
-        currentOverride={tenant.maxDevicesOverride}
-        planDefault={planDefaultMaxDevices}
-        onClose={() => setDeviceLimitEditOpen(false)}
-        onSaved={() => {
-          setDeviceLimitEditOpen(false);
-          void loadAll();
-        }}
-      />
 
       {renamingDevice && (
         <DeviceRenameModal
