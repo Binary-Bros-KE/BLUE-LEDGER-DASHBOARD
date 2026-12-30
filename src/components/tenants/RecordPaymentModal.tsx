@@ -48,6 +48,7 @@ export function RecordPaymentModal({
   tenantId,
   subscription,
   currency,
+  oneTimePaidCents,
   onClose,
   onRecorded,
 }: {
@@ -55,10 +56,20 @@ export function RecordPaymentModal({
   tenantId: string;
   subscription: Subscription;
   currency: Currency;
+  /** Already paid towards the one-time purchase price; the "One-time fee" choice pre-fills the rest. */
+  oneTimePaidCents: number;
   onClose: () => void;
   onRecorded: () => void;
 }) {
-  const [amount, setAmount] = useState(() => (subscription.priceCents / 100).toFixed(2));
+  // A YEARLY plan is a one-time purchase plus a yearly maintenance fee: the payment is for one or
+  // the other. A one-time payment ("one-time" period) pays no year and doesn't move the due date.
+  const hasOneTimeFee = subscription.billingCycle === "YEARLY" && subscription.priceCents > 0;
+  const [paysOneTime, setPaysOneTime] = useState(false);
+  const yearlyCents = subscription.maintenanceFeeCents ?? subscription.priceCents;
+  const oneTimeLeftCents = Math.max(subscription.priceCents - oneTimePaidCents, 0);
+  const [amount, setAmount] = useState(() =>
+    ((subscription.billingCycle === "YEARLY" ? yearlyCents : subscription.priceCents) / 100).toFixed(2),
+  );
   const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHOD_OPTIONS[0]);
   const [reference, setReference] = useState("");
   const [billingMonth, setBillingMonth] = useState(defaultMonth);
@@ -70,15 +81,16 @@ export function RecordPaymentModal({
 
   // Monthly payers pick a specific month+year ("2026-07"); yearly payers only ever pick a year
   // ("2026"); a one-time (ONCE) subscription has no recurring period to pick at all.
-  const billingPeriod =
-    subscription.billingCycle === "MONTHLY"
+  const billingPeriod = paysOneTime
+    ? "one-time"
+    : subscription.billingCycle === "MONTHLY"
       ? `${billingYear}-${billingMonth}`
       : subscription.billingCycle === "YEARLY"
         ? String(billingYear)
         : "one-time";
 
   function nextDueDateAfter(): string | null {
-    if (status !== "PAID") return null;
+    if (status !== "PAID" || paysOneTime) return null;
     const date = new Date(paymentDate);
     if (subscription.billingCycle === "MONTHLY") {
       date.setMonth(date.getMonth() + 1);
@@ -119,6 +131,24 @@ export function RecordPaymentModal({
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div className="border border-red/30 bg-red/10 px-4 py-2.5 text-sm font-semibold text-red">{error}</div>}
 
+        {hasOneTimeFee && (
+          <label className="block">
+            <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Paying For</span>
+            <select
+              value={paysOneTime ? "one-time" : "yearly"}
+              onChange={(e) => {
+                const oneTime = e.target.value === "one-time";
+                setPaysOneTime(oneTime);
+                setAmount(((oneTime ? oneTimeLeftCents : yearlyCents) / 100).toFixed(2));
+              }}
+              className="mt-1.5 w-full border border-navy/20 bg-white px-3 py-2 text-sm outline-none focus:border-blue"
+            >
+              <option value="yearly">Yearly maintenance</option>
+              <option value="one-time">One-time fee</option>
+            </select>
+          </label>
+        )}
+
         <label className="block">
           <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Amount ({currency})</span>
           <input
@@ -157,7 +187,7 @@ export function RecordPaymentModal({
           />
         </label>
 
-        {subscription.billingCycle === "ONCE" ? (
+        {subscription.billingCycle === "ONCE" || paysOneTime ? (
           <div>
             <span className="text-[11px] font-bold tracking-wide text-navy/60 uppercase">Billing Period</span>
             <div className="mt-1.5 w-full border border-navy/20 bg-cream-dark px-3 py-2 text-sm text-navy/60">

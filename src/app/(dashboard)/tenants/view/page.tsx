@@ -20,6 +20,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatDate as formatDateOnly, formatDateTime as formatDateTimeValue } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
+import { ONE_TIME_FEE_TONE, oneTimeFeeStatus } from "@/lib/one-time-fee";
 import type { Device, LicenseStatus, Outlet, Plan, SubscriptionPayment, Tenant } from "@/lib/types";
 
 const LICENSE_TONE: Record<LicenseStatus, "blue" | "green" | "red" | "muted"> = {
@@ -39,6 +40,19 @@ function formatDate(value: string | null): string {
  * elsewhere on this page where a bare date is enough. */
 function formatDateTime(value: string | null): string {
   return value ? formatDateTimeValue(value) : "—";
+}
+
+/** The plan's price; for a one-time purchase (YEARLY / ONCE plans) also whether it has been paid. */
+function OneTimeFeeTile({ tenant, subscription }: { tenant: Tenant; subscription: NonNullable<Tenant["subscription"]> }) {
+  const status = oneTimeFeeStatus(subscription, tenant.oneTimePaidCents ?? 0, tenant.currency);
+  if (!status) return <InfoTile label="Price" value={formatCents(subscription.priceCents, tenant.currency)} />;
+  return (
+    <div className="border border-navy/10 bg-cream-dark px-4 py-3">
+      <p className="text-[10px] font-bold tracking-wide text-navy/50 uppercase">One-time Fee</p>
+      <p className="mt-1 text-sm font-semibold text-navy">{formatCents(subscription.priceCents, tenant.currency)}</p>
+      <p className={`text-xs font-bold ${ONE_TIME_FEE_TONE[status.state]}`}>{status.label}</p>
+    </div>
+  );
 }
 
 function InfoTile({
@@ -366,7 +380,7 @@ function TenantDetail() {
                 </Badge>
               </div>
             </div>
-            <InfoTile label="Price" value={formatCents(subscription.priceCents, tenant.currency)} />
+            <OneTimeFeeTile tenant={tenant} subscription={subscription} />
             <InfoTile label="Maintenance Fee" value={formatCents(subscription.maintenanceFeeCents, tenant.currency)} />
             <InfoTile label="Subscription Start" value={formatDate(subscription.startDate)} />
             <InfoTile label="Next Due Date" value={formatDate(subscription.nextDueDate)} />
@@ -765,6 +779,7 @@ function TenantDetail() {
           tenantId={tenant.id}
           subscription={subscription}
           currency={tenant.currency}
+          oneTimePaidCents={tenant.oneTimePaidCents ?? 0}
           onClose={() => setRecordPaymentOpen(false)}
           onRecorded={() => {
             setRecordPaymentOpen(false);

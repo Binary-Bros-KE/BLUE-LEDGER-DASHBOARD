@@ -354,6 +354,8 @@ export type Tenant = {
   license: License | null;
   subscription: Subscription | null;
   locations: Location[];
+  /** Sum of PAID payments towards the one-time purchase price (billingPeriod "one-time"). */
+  oneTimePaidCents: number;
   createdAt: string;
   updatedAt: string;
 };

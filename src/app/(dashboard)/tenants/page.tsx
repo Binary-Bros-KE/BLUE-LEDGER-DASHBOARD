@@ -10,7 +10,8 @@ import { api, ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { useAuth } from "@/lib/auth-context";
 import { formatCents } from "@/lib/money";
-import type { BillingCycle, LicenseStatus, Outlet, Plan, Tenant } from "@/lib/types";
+import { ONE_TIME_FEE_TONE, oneTimeFeeStatus } from "@/lib/one-time-fee";
+import type { BillingCycle, LicenseStatus, Outlet, Plan, Subscription, Tenant } from "@/lib/types";
 
 const LICENSE_TONE: Record<LicenseStatus, "blue" | "green" | "red" | "muted"> = {
   TRIAL: "blue",
@@ -35,6 +36,27 @@ const PAYMENT_OPTIONS: { value: PaymentFilter; label: string }[] = [
   { value: "overdue", label: "Overdue" },
   { value: "current", label: "Up to date" },
 ];
+
+/** What the tenant is actually billed each period, as the server charges it: a YEARLY plan pays its
+ * maintenance fee every year (its priceCents was the one-time purchase, shown small underneath with
+ * whether it has been paid). */
+function PlanPrice({ tenant, subscription }: { tenant: Tenant; subscription: Subscription }) {
+  const oneTime = oneTimeFeeStatus(subscription, tenant.oneTimePaidCents ?? 0, tenant.currency);
+  const yearly = subscription.billingCycle === "YEARLY" && subscription.maintenanceFeeCents;
+  return (
+    <>
+      <p>
+        {yearly ? `${formatCents(subscription.maintenanceFeeCents, tenant.currency)}/yr` : formatCents(subscription.priceCents, tenant.currency)}
+      </p>
+      {oneTime && (
+        <p className="text-[10px] text-navy/45">
+          {yearly ? `One-time ${formatCents(subscription.priceCents, tenant.currency)} · ` : "One-time · "}
+          <span className={`font-bold ${ONE_TIME_FEE_TONE[oneTime.state]}`}>{oneTime.label}</span>
+        </p>
+      )}
+    </>
+  );
+}
 
 /** Every filter combines with the others — e.g. Yearly + Overdue + one outlet. */
 function matchesFilters(tenant: Tenant, filters: Filters): boolean {
@@ -327,7 +349,7 @@ export default function TenantsPage() {
                         {tenant.subscription ? (
                           <>
                             <p className="font-bold text-navy">{tenant.subscription.plan.name}</p>
-                            <p>{formatCents(tenant.subscription.priceCents, tenant.currency)}</p>
+                            <PlanPrice tenant={tenant} subscription={tenant.subscription} />
                           </>
                         ) : (
                           "—"
@@ -366,11 +388,10 @@ export default function TenantsPage() {
                     <div>
                       <p className="text-[10px] font-bold tracking-wide text-navy/40 uppercase">Plan</p>
                       {tenant.subscription ? (
-                        <p className="mt-0.5 text-navy/70">
-                          <span className="font-bold text-navy">{tenant.subscription.plan.name}</span>
-                          <br />
-                          {formatCents(tenant.subscription.priceCents, tenant.currency)}
-                        </p>
+                        <div className="mt-0.5 text-navy/70">
+                          <p className="font-bold text-navy">{tenant.subscription.plan.name}</p>
+                          <PlanPrice tenant={tenant} subscription={tenant.subscription} />
+                        </div>
                       ) : (
                         <p className="mt-0.5 text-navy/50">—</p>
                       )}
